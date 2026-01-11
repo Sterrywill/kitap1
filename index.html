@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Akıllı Kitaplığım v19 - Foto Analiz</title>
+    <script src="https://cdn.jsdelivr.net/npm/@zxing/library@latest"></script>
+    <style>
+        :root { --wood: #3e2723; --shelf-shadow: #1b110f; --accent: #ffb74d; --bg: #121212; --done-color: #2e7d32; }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--bg); margin: 0; color: white; overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
+
+        /* --- Üst Panel --- */
+        .admin-panel { background: #1f1f1f; padding: 10px 15px; display: flex; flex-wrap: wrap; gap: 10px; z-index: 1000; box-shadow: 0 4px 15px rgba(0,0,0,0.6); align-items: center; }
+        .input-group { display: flex; flex: 1; gap: 5px; min-width: 150px; }
+        .input-box { flex: 1; padding: 10px; border-radius: 6px; border: 1px solid #444; background: #333; color: white; font-size: 13px; }
+        .btn-ui { padding: 10px 12px; border-radius: 6px; border: none; font-weight: bold; cursor: pointer; font-size: 12px; }
+        .scan-btn { background: #00897b; color: white; display: flex; align-items: center; gap: 5px; border: 2px solid transparent; }
+        .scan-btn:active { transform: scale(0.95); }
+        .main-total-counter { background: #333; padding: 10px 20px; border-radius: 8px; color: #fff; font-weight: bold; border-right: 4px solid var(--accent); margin-left: auto; }
+
+        /* --- Google Lens Tarzı Tarayıcı --- */
+        #lens-container {
+            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: #000; z-index: 3000; flex-direction: column; align-items: center;
+        }
+        #lens-video { width: 100%; height: 70%; object-fit: cover; }
+        .lens-ui {
+            width: 100%; height: 30%; background: #121212; display: flex; 
+            flex-direction: column; align-items: center; justify-content: center; gap: 15px;
+        }
+        .capture-btn {
+            width: 70px; height: 70px; border-radius: 50%; border: 5px solid white;
+            background: transparent; cursor: pointer; position: relative;
+        }
+        .capture-btn::after {
+            content: ''; position: absolute; top: 5px; left: 5px; right: 5px; bottom: 5px;
+            background: white; border-radius: 50%;
+        }
+        .capture-btn:active { transform: scale(0.9); }
+        .lens-guide {
+            position: absolute; top: 25%; width: 80%; height: 150px;
+            border: 2px solid var(--accent); border-radius: 10px;
+            box-shadow: 0 0 0 5000px rgba(0,0,0,0.5);
+        }
+
+        /* --- Kitaplık Alanı --- */
+        .main-container { display: flex; flex: 1; overflow: hidden; gap: 15px; padding: 15px; }
+        .bookshelf-side { flex: 1; display: flex; flex-direction: column; background: rgba(255,255,255,0.02); border-radius: 12px; padding: 10px; }
+        .side-header { display: flex; justify-content: space-between; align-items: center; background: #1f1f1f; padding: 10px; border-radius: 8px; margin-bottom: 15px; border-bottom: 3px solid var(--accent); }
+        .side-counter { color: var(--accent); font-weight: bold; }
+        .shelf-container { display: flex; flex-direction: column; gap: 30px; overflow-y: auto; }
+        .shelf { background: var(--wood); border-bottom: 14px solid var(--shelf-shadow); min-height: 85px; display: flex; align-items: flex-end; padding: 0 5px; flex-wrap: wrap; }
+        
+        .book {
+            width: 40px; height: 80px; margin: 0 3px 2px 3px; cursor: pointer; 
+            display: flex; align-items: center; justify-content: center; font-size: 8px; 
+            font-weight: bold; color: white; text-align: center; writing-mode: vertical-rl;
+            border-radius: 2px; box-shadow: 2px 0 5px rgba(0,0,0,0.5); background-color: #5d4037;
+            background-size: cover; position: relative; border-left: 2px solid rgba(255,255,255,0.2);
+        }
+        .book-title-overlay { background: rgba(0,0,0,0.8); width: 100%; padding: 4px 0; }
+        
+        /* Modal */
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); z-index: 4000; justify-content: center; align-items: center; }
+        .modal-content { background: #252525; width: 85%; max-width: 400px; padding: 20px; border-radius: 10px; }
+        
+        @media (max-width: 768px) { .main-container { flex-direction: column; overflow-y: auto; } }
+    </style>
+</head>
+<body>
+
+<div class="admin-panel">
+    <button class="btn-ui scan-btn" onclick="openLens()">
+        <span>📷</span> FOTOĞRAFLA BUL
+    </button>
+    <div class="input-group">
+        <input type="text" id="bookTitleInput" class="input-box" placeholder="Kitap Adı Yaz...">
+        <button class="btn-ui" style="background:var(--accent);" onclick="addNewBook()">EKLE</button>
+    </div>
+    <div class="main-total-counter">TOPLAM: <span id="totalCounter">0</span></div>
+</div>
+
+<div id="lens-container">
+    <video id="lens-video" autoplay playsinline></video>
+    <div class="lens-guide"></div>
+    <div class="lens-ui">
+        <p style="margin:0; font-size:14px;">Barkodu kutuya ortala ve çek</p>
+        <button class="capture-btn" onclick="captureAndScan()"></button>
+        <button class="btn-ui" style="background:#444; color:#fff;" onclick="closeLens()">İPTAL</button>
+    </div>
+    <canvas id="lens-canvas" style="display:none;"></canvas>
+</div>
+
+<div class="main-container">
+    <div class="bookshelf-side">
+        <div class="side-header">
+            <span style="font-size:12px;">📚 OKUYACAKLARIM</span>
+            <span class="side-counter" id="unreadCount">0</span>
+        </div>
+        <div class="shelf-container" id="unread-shelves">
+            <div class="shelf"></div><div class="shelf"></div><div class="shelf"></div><div class="shelf"></div>
+        </div>
+    </div>
+
+    <div class="bookshelf-side">
+        <div class="side-header" style="border-bottom-color:var(--done-color);">
+            <span style="font-size:12px; color:#81c784;">✅ OKUDUKLARIM</span>
+            <span class="side-counter" id="readCount" style="color:#81c784;">0</span>
+        </div>
+        <div class="shelf-container" id="read-shelves">
+            <div class="shelf"></div><div class="shelf"></div><div class="shelf"></div><div class="shelf"></div>
+        </div>
+    </div>
+</div>
+
+<div id="bookModal" class="modal">
+    <div class="modal-content">
+        <h3 id="mTitle" style="margin-top:0;">Kitap Ayarları</h3>
+        <button class="btn-ui" style="width:100%; background:#0288d1; color:white; margin-bottom:10px;" onclick="moveBook()">YER DEĞİŞTİR</button>
+        <button class="btn-ui" style="width:100%; background:#b71c1c; color:white; margin-bottom:10px;" onclick="deleteBook()">KİTABI SİL</button>
+        <button class="btn-ui" style="width:100%; background:#555; color:white;" onclick="closeModal()">KAPAT</button>
+    </div>
+</div>
+
+<script>
+    const codeReader = new ZXing.BrowserMultiFormatReader();
+    let selectedDeviceId;
+    let editingBook = null;
+
+    window.onload = () => {
+        const saved = JSON.parse(localStorage.getItem('myLibrary_v19') || '[]');
+        saved.forEach(data => createBookElement(data));
+        updateCounters();
+    };
+
+    // --- GOOGLE LENS MANTIĞI ---
+    async function openLens() {
+        document.getElementById('lens-container').style.display = 'flex';
+        const video = document.getElementById('lens-video');
+        
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ 
+                video: { facingMode: "environment", focusMode: "continuous" } 
+            });
+            video.srcObject = stream;
+        } catch (err) {
+            alert("Kamera açılmadı. Lütfen izin verin.");
+            closeLens();
+        }
+    }
+
+    function closeLens() {
+        const video = document.getElementById('lens-video');
+        if (video.srcObject) {
+            video.srcObject.getTracks().forEach(track => track.stop());
+        }
+        document.getElementById('lens-container').style.display = 'none';
+    }
+
+    async function captureAndScan() {
+        const video = document.getElementById('lens-video');
+        const canvas = document.getElementById('lens-canvas');
+        const context = canvas.getContext('2d');
+
+        // Fotoğrafı çek
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        // Fotoğraf üzerinden barkod tara (Daha isabetli)
+        try {
+            const result = await codeReader.decodeFromCanvas(canvas);
+            if (result) {
+                if(navigator.vibrate) navigator.vibrate(150);
+                closeLens();
+                fetchBook(result.text);
+            }
+        } catch (err) {
+            alert("Barkod okunamadı. Lütfen daha net ve yakın bir fotoğraf çekin.");
+        }
+    }
+
+    async function fetchBook(isbn) {
+        try {
+            const res = await fetch(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`);
+            const data = await res.json();
+            if (data.items) {
+                const info = data.items[0].volumeInfo;
+                addNewBook(info.title, info.imageLinks ? info.imageLinks.thumbnail.replace('http:', 'https:') : '');
+            } else { alert("Kitap veritabanında bulunamadı."); }
+        } catch (e) { alert("Bağlantı hatası."); }
+    }
+
+    function addNewBook(titleOverride, cover = '') {
+        const title = titleOverride || document.getElementById('bookTitleInput').value;
+        if (!title) return;
+        const data = { title, cover, isRead: false };
+        createBookElement(data);
+        saveLibrary();
+        document.getElementById('bookTitleInput').value = '';
+    }
+
+    function createBookElement(data) {
+        const book = document.createElement('div');
+        book.className = 'book';
+        if(data.cover) book.style.backgroundImage = `url('${data.cover}')`;
+        book.innerHTML = `<div class="book-title-overlay">${data.title}</div>`;
+        book.dataset.info = JSON.stringify(data);
+        book.onclick = () => openModal(book);
+        
+        const sideId = data.isRead ? 'read-shelves' : 'unread-shelves';
+        const shelves = document.getElementById(sideId).querySelectorAll('.shelf');
+        let target = shelves[0];
+        for(let s of shelves) { if(s.children.length < 10) { target = s; break; } }
+        target.appendChild(book);
+    }
+
+    function openModal(book) {
+        editingBook = book;
+        document.getElementById('bookModal').style.display = 'flex';
+    }
+
+    function closeModal() { document.getElementById('bookModal').style.display = 'none'; }
+
+    function moveBook() {
+        const data = JSON.parse(editingBook.dataset.info);
+        data.isRead = !data.isRead;
+        editingBook.remove();
+        createBookElement(data);
+        saveLibrary();
+        closeModal();
+    }
+
+    function deleteBook() {
+        if(confirm("Silinsin mi?")) {
+            editingBook.remove();
+            saveLibrary();
+            closeModal();
+        }
+    }
+
+    function saveLibrary() {
+        const books = document.querySelectorAll('.book');
+        const data = Array.from(books).map(b => JSON.parse(b.dataset.info));
+        localStorage.setItem('myLibrary_v19', JSON.stringify(data));
+        updateCounters();
+    }
+
+    function updateCounters() {
+        const unread = document.getElementById('unread-shelves').querySelectorAll('.book').length;
+        const read = document.getElementById('read-shelves').querySelectorAll('.book').length;
+        document.getElementById('unreadCount').innerText = unread;
+        document.getElementById('readCount').innerText = read;
+        document.getElementById('totalCounter').innerText = unread + read;
+    }
+</script>
+</body>
+</html>
